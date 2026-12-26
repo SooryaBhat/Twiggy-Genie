@@ -147,7 +147,8 @@ def create_mcp_server() -> MCPServer:
         """
         Add a dish by dish_id (e.g., D0001) to the authenticated user's cart.
         Enforces dietary restrictions, allergen blocking, and open-restaurant checks.
-        Set replace_quantity=true to update an existing line item to an exact quantity.
+        Set replace_quantity=true to update an existing line item to an exact quantity
+        (use quantity=0 with replace_quantity=true to remove the item from the cart).
         """
         user = _require_authenticated_user()
         return cart_service.add_to_cart(

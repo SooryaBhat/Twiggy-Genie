@@ -70,13 +70,14 @@ TOOL_DECLARATIONS = [
         description=(
             "Add a dish by dish_id (e.g. D0001) to the user's cart. Backend strictly rejects "
             "closed restaurants, diet violations, and allergen conflicts. Use replace_quantity=true "
-            "when the user says 'make it two' to update quantity."
+            "when the user says 'make it two' to update quantity, or quantity=0 with replace_quantity=true "
+            "when the user says 'remove that item'."
         ),
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
                 "dish_id": types.Schema(type=types.Type.STRING, description="Exact dish ID like D0001."),
-                "quantity": types.Schema(type=types.Type.INTEGER, description="Quantity (1 to 50)."),
+                "quantity": types.Schema(type=types.Type.INTEGER, description="Quantity (1 to 50, or 0 with replace_quantity=true to remove)."),
                 "replace_quantity": types.Schema(type=types.Type.BOOLEAN, description="If true, sets exact quantity instead of adding."),
             },
             required=["dish_id"],
@@ -184,7 +185,7 @@ CRITICAL SECURITY & SAFETY RULES (NON-NEGOTIABLE):
    - Present the complete preview (items, quantities, subtotal, delivery fee, taxes, total, ETA, delivery address) and ASK for explicit confirmation.
    - NEVER call `place_order` in the same turn as `preview_order`.
    - If the total OR estimated bulk order (e.g. 10 dishes × ₹228 ≈ ₹2,280+) exceeds ₹2,000, ALWAYS warn the user explicitly that orders above ₹2,000 require a **second explicit confirmation** before placing (and also mention if it exceeds their profile budget of {budget}), even when suggesting alternatives!
-8. When the user says "make it two" or changes quantity of an item already in the cart, call `view_cart` (if unsure of dish_id) and then `add_to_cart(dish_id=..., quantity=..., replace_quantity=true)`.
+8. When the user says "make it two" or changes quantity of an item already in the cart, call `view_cart` (if unsure of dish_id) and then `add_to_cart(dish_id=..., quantity=..., replace_quantity=true)`. When the user says "remove that item", call `view_cart` (if unsure of dish_id) and then `add_to_cart(dish_id=..., quantity=0, replace_quantity=true)`.
 9. Keep responses friendly, brief, structured, and easy to scan.
 """
 

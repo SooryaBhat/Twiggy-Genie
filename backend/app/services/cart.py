@@ -200,10 +200,12 @@ def add_to_cart(
     - Rejects mixing dishes from different restaurants
     - Bumps cart version to invalidate prior preview confirmation IDs
     """
+    if quantity == 0 and replace_quantity:
+        return remove_from_cart(user, dish_id)
     if quantity < 1 or quantity > 50:
         return AddToCartOutput(
             success=False,
-            message="Quantity must be between 1 and 50.",
+            message="Quantity must be between 1 and 50 (or 0 with replace_quantity=true to remove).",
             violations=[{"code": "INVALID_QUANTITY", "message": "Quantity must be between 1 and 50."}],
             cart=build_cart_output(user),
         )

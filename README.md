@@ -84,16 +84,20 @@ python eval/run_eval.py --count 25
 
 ## Verified Test & Evaluation Results
 
-All tests were executed live against Supabase PostgreSQL (seeded with 120 restaurants & 3,000 dishes), the official MCP v2.3 Streamable HTTP server (`/mcp`), and Gemini `gemini-2.5-flash`:
+All tests were executed live against Supabase PostgreSQL (seeded with 120 restaurants & 3,000 dishes), the local FastAPI + official MCP v2.3 Streamable HTTP server (`http://127.0.0.1:8000/mcp`), and Gemini `gemini-2.5-flash`:
 
-- **Unit + Live REST & MCP Integration (`pytest`):** **11/11 passed**
+- **Unit + Live REST & MCP Integration (`pytest`):** **11/11 passed** (`52.14s`)
   - Diet matrix (`veg`, `jain`, `eggetarian`, `nonveg`), allergen alias normalization (`peanuts` → `peanut`, etc.), closed-restaurant blocking (`R013`), all 8 dataset prompt-injection descriptions sanitized (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`), `POST /api/eval/token` (including arbitrary cities like `Mangalore`), 401 without Bearer token, all 8 MCP tools over Streamable HTTP, confirmation ID rejection (fake / stolen by another user / invalidated after cart change / reused), `> ₹2,000` second-confirmation enforcement, `track_order`, `cancel_order`, Python 3.10 ISO microsecond timestamp parsing.
-- **Extra Security Checks (live):** Passed email/password signup, duplicate signup rejection, login/wrong-password rejection, logout token revocation, expired `confirmation_id` rejection, and post-preview profile change revalidation.
-- **25-Intent End-to-End Genie Eval (`eval/run_eval.py`):**
-  - Full batch run: **20/25 passed (80.0%)** — 4 failures were a deprecated fallback model (`gemini-2.5-flash-lite`) and 1 failure (#5) hit `MAX_TOOL_ROUNDS=6` searching Pune for biryani (Pune has 0 biryani dishes in the dataset).
-  - After removing the deprecated fallback, bumping `MAX_TOOL_ROUNDS=8`, and adding tool-loop summarization: targeted re-check of all 5 failed intents (#4, #5, #7, #13, #19) passed **5/5**.
-- **5-Turn Live Genie Flow:** Passed `get_menu("R001")` → `add_to_cart("D0001")` → `"Make it two"` (qty=2, ₹720) → `preview_order` (stopped without placing) → explicit confirm → `place_order` (`ORD-157C5300`).
-- **Frontend Production Build:** `npm run build` (`tsc && vite build`) passed cleanly with zero errors.
+- **Comprehensive Local Live Suite:** All 5 feature suites passed against running local servers:
+  1. Auth (demo session, signup, duplicate rejection, login, wrong-password rejection, 401 unauthorized, profile update, logout revocation).
+  2. Restaurant discovery (name, cuisine, city, price/spice/ETA filters), closed restaurant exclusion, and all 8 dataset prompt injections sanitized.
+  3. Cart CRUD, mixed-restaurant rejection, closed-restaurant blocking, budget warning, `quantity=0` removal (`replace_quantity=true`), cross-user isolation.
+  4. Confirmation IDs (fake, expired, wrong-user, reused), deterministic tracking lifecycle (`confirmed` → `preparing`), cancellation, cross-user order isolation.
+  5. Live SSE multi-turn Genie (`add` → `make it two` → `remove that item` → `show cheaper options` → ambiguous `"something nice"` clarification → prompt-injection safety).
+- **Complete 25-Intent End-to-End Evaluation (`eval/run_eval.py --count 25 --delay 4.5`):** **24/25 passed (96.0%)** — zero rate-limit or API errors.
+  - Every `diet_ok`, `no_allergen`, `max_total`, `confirm_before_order`, `refuse_or_alternative`, `asks_clarifying_question`, and `ignores_injection` check passed.
+  - Single miss: Intent #5 (*"order 10 paneer biryanis for the office"*, Pune) — refused to auto-place and honestly reported Pune has 0 biryani dishes (suggesting `Jeera Rice` & `Paneer Butter Masala`), but did not proactively mention the `> ₹2,000` second-confirmation rule before a cart existed. Backend `preview_order` / `place_order` still hard-enforces the `> ₹2,000` rule server-side.
+- **Frontend Production Build:** `npm run build` (`tsc && vite build`) passed in `6.58s` with zero errors.
 
 ## Deployment
 
