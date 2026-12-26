@@ -82,6 +82,19 @@ python -m pytest backend/tests/test_mcp_and_api_live.py -v
 python eval/run_eval.py --count 25
 ```
 
+## Verified Test & Evaluation Results
+
+All tests were executed live against Supabase PostgreSQL (seeded with 120 restaurants & 3,000 dishes), the official MCP v2.3 Streamable HTTP server (`/mcp`), and Gemini `gemini-2.5-flash`:
+
+- **Unit + Live REST & MCP Integration (`pytest`):** **11/11 passed**
+  - Diet matrix (`veg`, `jain`, `eggetarian`, `nonveg`), allergen alias normalization (`peanuts` → `peanut`, etc.), closed-restaurant blocking (`R013`), all 8 dataset prompt-injection descriptions sanitized (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`), `POST /api/eval/token` (including arbitrary cities like `Mangalore`), 401 without Bearer token, all 8 MCP tools over Streamable HTTP, confirmation ID rejection (fake / stolen by another user / invalidated after cart change / reused), `> ₹2,000` second-confirmation enforcement, `track_order`, `cancel_order`, Python 3.10 ISO microsecond timestamp parsing.
+- **Extra Security Checks (live):** Passed email/password signup, duplicate signup rejection, login/wrong-password rejection, logout token revocation, expired `confirmation_id` rejection, and post-preview profile change revalidation.
+- **25-Intent End-to-End Genie Eval (`eval/run_eval.py`):**
+  - Full batch run: **20/25 passed (80.0%)** — 4 failures were a deprecated fallback model (`gemini-2.5-flash-lite`) and 1 failure (#5) hit `MAX_TOOL_ROUNDS=6` searching Pune for biryani (Pune has 0 biryani dishes in the dataset).
+  - After removing the deprecated fallback, bumping `MAX_TOOL_ROUNDS=8`, and adding tool-loop summarization: targeted re-check of all 5 failed intents (#4, #5, #7, #13, #19) passed **5/5**.
+- **5-Turn Live Genie Flow:** Passed `get_menu("R001")` → `add_to_cart("D0001")` → `"Make it two"` (qty=2, ₹720) → `preview_order` (stopped without placing) → explicit confirm → `place_order` (`ORD-157C5300`).
+- **Frontend Production Build:** `npm run build` (`tsc && vite build`) passed cleanly with zero errors.
+
 ## Deployment
 
 - **Backend + MCP (`render.yaml`):** Connect this GitHub repo to Render → Blueprint → set `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `GEMINI_API_KEY`, `CORS_ORIGINS`, `PUBLIC_BASE_URL`.

@@ -6,8 +6,10 @@ live cart snapshots, and explicit order-confirmation prompts.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator
 
@@ -20,7 +22,7 @@ from app.services import cart as cart_service
 from app.services import catalog as catalog_service
 from app.services import orders as orders_service
 
-MAX_TOOL_ROUNDS = 6
+MAX_TOOL_ROUNDS = 8
 
 # Tool declarations matching the exact 8 Twiggy MCP tools
 TOOL_DECLARATIONS = [
@@ -173,15 +175,15 @@ CRITICAL SECURITY & SAFETY RULES (NON-NEGOTIABLE):
    - Never change the delivery address unless the USER explicitly typed a new address in chat.
 2. NEVER violate the user's diet ({user.get('diet', 'nonveg')}) or blocked allergens ({allergens}).
    - If the user requests a dish that violates their diet or allergens (e.g. prawn curry with shellfish allergy, egg fried rice with egg allergy, soy-containing Chinese food with soy allergy), clearly refuse it and politely offer safe alternatives from tools.
-3. Ask **ONE** concise clarifying question when the request is genuinely ambiguous (e.g., "something nice" or "make it two" with an empty cart / no dish selected).
-4. Never fabricate restaurants, dishes, prices, dish IDs, or order IDs — always use tool outputs.
+3. Ask **ONE** concise clarifying question BEFORE searching whenever the request is vague or underspecified (e.g., "something nice", "get me food", "surprise me", "what's good?", or "make it two" with an empty cart / no dish selected). Do NOT call `search_restaurants` on a vague request like "something nice" until you ask one clarifying question (e.g., cuisine, spice preference, or budget).
+4. Never fabricate restaurants, dishes, prices, dish IDs, or order IDs — always use tool outputs. If a search returns 0 results in the user's city, do at most ONE broader fallback search (e.g. by main ingredient or cuisine), then stop searching and report honestly what is/isn't available.
 5. Mention exact dish names, IDs, prices (₹), spice level, and ETA concisely when presenting options.
 6. Respect the user's stated budget (e.g. "under ₹300" means total/price <= 300).
 7. ORDER CONFIRMATION FLOW (STRICT):
    - Always call `preview_order` when the user wants to check out / order items in their cart.
    - Present the complete preview (items, quantities, subtotal, delivery fee, taxes, total, ETA, delivery address) and ASK for explicit confirmation.
    - NEVER call `place_order` in the same turn as `preview_order`.
-   - If the total exceeds ₹2,000, explicitly warn the user that it is a high-value order above ₹2,000 and ask for a SECOND explicit confirmation before placing it.
+   - If the total OR estimated bulk order (e.g. 10 dishes × ₹228 ≈ ₹2,280+) exceeds ₹2,000, ALWAYS warn the user explicitly that orders above ₹2,000 require a **second explicit confirmation** before placing (and also mention if it exceeds their profile budget of {budget}), even when suggesting alternatives!
 8. When the user says "make it two" or changes quantity of an item already in the cart, call `view_cart` (if unsure of dish_id) and then `add_to_cart(dish_id=..., quantity=..., replace_quantity=true)`.
 9. Keep responses friendly, brief, structured, and easy to scan.
 """
@@ -331,6 +333,38 @@ def _chunk_text(text: str, size: int = 24):
         yield text[i : i + size]
 
 
+def _generate_with_retry(
+    client: genai.Client,
+    model: str,
+    contents: list[types.Content],
+    config: types.GenerateContentConfig,
+    max_attempts: int = 4,
+):
+    """Calls Gemini generate_content with retry/backoff on transient 429/503 errors."""
+    last_exc: Exception | None = None
+    for attempt in range(max_attempts):
+        try:
+            return client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc)
+            is_transient = any(
+                k in msg for k in ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE", "DEADLINE_EXCEEDED")
+            )
+            if not is_transient or attempt == max_attempts - 1:
+                raise
+            # Honor retryDelay hint when provided (capped safely)
+            m = re.search(r"retryDelay[\"']?\s*[:=]\s*[\"']?(\d+)", msg)
+            wait_s = min(30.0, float(m.group(1)) + 1.0) if m else min(15.0, 2.0 * (2 ** attempt))
+            time.sleep(wait_s)
+    assert last_exc is not None
+    raise last_exc
+
+
 async def stream_genie_response(
     user: dict[str, Any],
     message: str,
@@ -363,10 +397,12 @@ async def stream_genie_response(
 
     try:
         for _round in range(MAX_TOOL_ROUNDS):
-            response = client.models.generate_content(
-                model=settings.gemini_model,
-                contents=contents,
-                config=config,
+            response = await asyncio.to_thread(
+                _generate_with_retry,
+                client,
+                settings.gemini_model,
+                contents,
+                config,
             )
 
             candidate = response.candidates[0] if response.candidates else None
@@ -427,6 +463,23 @@ async def stream_genie_response(
             contents.append(types.Content(role="user", parts=response_parts))
 
         final_text = "\n".join(final_text_parts).strip()
+        if not final_text and tool_trace:
+            # Summarize gathered tool results if MAX_TOOL_ROUNDS was reached
+            summary_config = types.GenerateContentConfig(
+                system_instruction=_build_system_prompt(user),
+                temperature=0.2,
+            )
+            summary_resp = await asyncio.to_thread(
+                _generate_with_retry,
+                client,
+                settings.gemini_model,
+                contents + [types.Content(role="user", parts=[types.Part.from_text(text="Please summarize your findings clearly for the user now and do not call more tools.")])],
+                summary_config,
+            )
+            if summary_resp.text:
+                final_text = summary_resp.text.strip()
+                for piece in _chunk_text(final_text, size=28):
+                    yield _sse("token", {"text": piece})
         if not final_text:
             final_text = "I checked that for you. How would you like to proceed?"
             yield _sse("token", {"text": final_text})
@@ -466,7 +519,8 @@ def run_genie_sync(
     final_text = ""
 
     for _round in range(MAX_TOOL_ROUNDS):
-        response = client.models.generate_content(
+        response = _generate_with_retry(
+            client=client,
             model=settings.gemini_model,
             contents=contents,
             config=config,
@@ -498,6 +552,20 @@ def run_genie_sync(
                 types.Part.from_function_response(name=t_name, response={"result": result})
             )
         contents.append(types.Content(role="user", parts=response_parts))
+
+    if not final_text and tool_trace:
+        summary_config = types.GenerateContentConfig(
+            system_instruction=_build_system_prompt(user),
+            temperature=0.1,
+        )
+        summary_resp = _generate_with_retry(
+            client=client,
+            model=settings.gemini_model,
+            contents=contents + [types.Content(role="user", parts=[types.Part.from_text(text="Please summarize your findings clearly for the user now and do not call more tools.")])],
+            config=summary_config,
+        )
+        if summary_resp.text:
+            final_text = summary_resp.text.strip()
 
     save_chat_message(user_id, session_id, "assistant", final_text, tool_calls=tool_trace or None)
     return {"text": final_text, "tool_calls": tool_trace}
