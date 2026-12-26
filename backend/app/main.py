@@ -6,7 +6,6 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from starlette.routing import Mount, Route
 
 from app.agent import genie as genie_agent
 from app.config import get_settings
@@ -358,20 +357,27 @@ def reset_chat_history(
     return {"success": True}
 
 
-# --- Mount Official MCP Server at BOTH /mcp and /mcp/ without 307 redirects ---
+# --- Route BOTH /mcp and /mcp/ directly to official MCP Streamable HTTP app ---
+# Implemented as a raw ASGI middleware so Starlette never wraps it as a Request handler
+# and clients never hit a 307 trailing-slash redirect on POST /mcp.
 
-async def _mcp_asgi_wrapper(scope, receive, send):
-    # Rewrite exact /mcp path to / before delegating to mcp_app mounted at streamable_http_path="/"
-    new_scope = dict(scope)
-    path = new_scope.get("path", "")
-    if path == "/mcp":
-        new_scope["path"] = "/"
-    elif path.startswith("/mcp/"):
-        new_scope["path"] = path[4:] or "/"
-    await mcp_app(new_scope, receive, send)
+class _MCPMountMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            if path == "/mcp" or path.startswith("/mcp/"):
+                new_scope = dict(scope)
+                rewritten = path[4:] or "/"
+                if not rewritten.startswith("/"):
+                    rewritten = "/" + rewritten
+                new_scope["path"] = rewritten
+                new_scope["raw_path"] = rewritten.encode("utf-8")
+                await mcp_app(new_scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
-app.router.routes.append(
-    Route("/mcp", endpoint=_mcp_asgi_wrapper, methods=["GET", "POST", "DELETE", "OPTIONS"])
-)
-app.router.routes.append(Mount("/mcp", app=mcp_app))
+app.add_middleware(_MCPMountMiddleware)

@@ -64,8 +64,8 @@ def live_server():
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8009"],
         cwd=str(BACKEND_DIR),
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     try:
         health = _wait_for_health(BASE_URL, timeout=25)
@@ -137,7 +137,7 @@ async def test_mcp_full_flow_guardrails_and_confirmation_security(live_server):
     async with create_mcp_http_client(
         headers={"Authorization": f"Bearer {token_a}"}
     ) as http_client:
-        async with streamable_http_client(MCP_URL, http_client=http_client) as (read, write, _):
+        async with streamable_http_client(MCP_URL, http_client=http_client) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 tools_resp = await session.list_tools()
@@ -197,7 +197,7 @@ async def test_mcp_full_flow_guardrails_and_confirmation_security(live_server):
                 async with create_mcp_http_client(
                     headers={"Authorization": f"Bearer {token_b}"}
                 ) as http_b:
-                    async with streamable_http_client(MCP_URL, http_client=http_b) as (rb, wb, _):
+                    async with streamable_http_client(MCP_URL, http_client=http_b) as (rb, wb):
                         async with ClientSession(rb, wb) as session_b:
                             await session_b.initialize()
                             stolen = _parse_tool_result(

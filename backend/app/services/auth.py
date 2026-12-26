@@ -13,6 +13,7 @@ from app.services.guardrails import (
     CITY_COORDS,
     normalize_allergens,
     normalize_diet,
+    parse_iso_dt,
 )
 
 
@@ -236,7 +237,7 @@ def get_user_row_by_token(raw_token: str | None) -> dict[str, Any] | None:
         return None
     exp = tok.get("expires_at")
     if exp:
-        exp_dt = datetime.fromisoformat(str(exp).replace("Z", "+00:00"))
+        exp_dt = parse_iso_dt(str(exp))
         if exp_dt <= datetime.now(timezone.utc):
             return None
     user_res = client.table("users").select("*").eq("id", tok["user_id"]).limit(1).execute()

@@ -5,6 +5,7 @@ strict per-user isolation backed by the shared Twiggy services layer.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -35,7 +36,7 @@ class TwiggyTokenVerifier(TokenVerifier):
     """Verifies Bearer tokens against Supabase auth_tokens (SHA-256 hashed)."""
 
     async def verify_token(self, token: str) -> AccessToken | None:
-        user_row = auth_service.get_user_row_by_token(token)
+        user_row = await asyncio.to_thread(auth_service.get_user_row_by_token, token)
         if not user_row:
             return None
         user_id = str(user_row["id"])
@@ -213,10 +214,11 @@ def create_mcp_server() -> MCPServer:
 
 def build_mcp_starlette_app(mcp: MCPServer):
     # Allow Render/Vercel/localhost hosts smoothly (DNS rebinding disabled for cloud reverse proxies)
+    # stateless_http=True ensures rock-solid concurrent multi-user isolation and zero session-affinity bugs on Render.
     return mcp.streamable_http_app(
         streamable_http_path="/",
-        json_response=False,
-        stateless_http=False,
+        json_response=True,
+        stateless_http=True,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=False
         ),

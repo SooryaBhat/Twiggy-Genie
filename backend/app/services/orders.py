@@ -23,6 +23,7 @@ from app.services.cart import (
 )
 from app.services.guardrails import (
     compute_cart_snapshot_hash,
+    parse_iso_dt,
     validate_dish_safety,
 )
 
@@ -32,7 +33,7 @@ def _now_utc() -> datetime:
 
 
 def _parse_iso(ts: str) -> datetime:
-    return datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    return parse_iso_dt(ts)
 
 
 def _simulate_status(order_row: dict[str, Any]) -> tuple[str, int | None]:

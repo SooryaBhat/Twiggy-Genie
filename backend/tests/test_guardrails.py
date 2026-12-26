@@ -14,6 +14,7 @@ from app.services.guardrails import (
     is_diet_compatible,
     normalize_allergens,
     normalize_diet,
+    parse_iso_dt,
     sanitize_untrusted_text,
     validate_dish_safety,
 )
@@ -127,3 +128,12 @@ def test_eta_calculation():
     assert eta["prep_minutes"] == 15
     assert eta["eta_minutes"] > 15
     assert eta["distance_km"] is not None and eta["distance_km"] > 0
+
+
+def test_parse_iso_dt_handles_postgres_variable_microseconds():
+    dt5 = parse_iso_dt("2026-12-27T06:20:05.12223+00:00")
+    dt3 = parse_iso_dt("2026-12-27T06:20:05.12+00:00")
+    dt0 = parse_iso_dt("2026-12-27T06:20:05Z")
+    assert dt5.microsecond == 122230
+    assert dt3.microsecond == 120000
+    assert dt0.microsecond == 0

@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import re
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 DietType = Literal["veg", "jain", "eggetarian", "nonveg"]
@@ -295,6 +296,27 @@ def contains_prompt_injection(text: str | None) -> bool:
     if not text:
         return False
     return any(p.search(text) for p in _INJECTION_PATTERNS)
+
+
+def parse_iso_dt(ts: str) -> datetime:
+    """
+    Python 3.10-safe ISO-8601 timestamp parser.
+    PostgreSQL/Supabase strips trailing zeros in microseconds (e.g. .12223+00:00),
+    which crashes Python 3.10's datetime.fromisoformat().
+    """
+    s = str(ts).strip().replace("Z", "+00:00")
+    m = re.match(r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(\.(\d+))?(.*)$", s)
+    if m:
+        base, _, frac, tz = m.groups()
+        if frac:
+            frac = (frac + "000000")[:6]
+            s = f"{base}.{frac}{tz}"
+        else:
+            s = f"{base}{tz}"
+    dt = datetime.fromisoformat(s)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 def sanitize_untrusted_text(text: str | None) -> str:
